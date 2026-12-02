@@ -645,7 +645,9 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
         sim(2.2)
         break
       case 'sign':
-        drag(zig(180, 322, 250, 332, 13), 1.6)
+        // the plate: x 186..316 standing at a stop; for ?halt=4 it is held mid-glass
+        if (HALT === 4) drag(zig(110, 252, 250, 332, 13), 1.6)
+        else drag(zig(180, 322, 250, 332, 13), 1.6)
         sim(0.6)
         break
       case 'cat':

@@ -37,6 +37,7 @@ export default function App() {
   const [touched, setTouched] = useState(false)
   const [line, setLine] = useState<Line | null>(null)
   const [rival, setRival] = useState(false)
+  const [card, setCard] = useState('')
   const urlTimer = useRef<number | undefined>(undefined)
 
   useEffect(() => {
@@ -78,6 +79,14 @@ export default function App() {
       host.current!,
       {
         onReady() {
+          if (SHOT === 'card') {
+            void import('./card').then(async (m) => {
+              const cd = await m.makeCard('fog', { snap: game.current!.snapshot(), data: { s: 6, h: 2, d: 3 } })
+              setCard(cd.url)
+              document.body.dataset.ready = '1'
+            })
+            return
+          }
           document.body.dataset.ready = '1'
         },
         onFirst() {
@@ -121,6 +130,7 @@ export default function App() {
   return (
     <>
       <div ref={host} />
+      {card && <img src={card} alt="" className="fixed inset-0 z-30 m-auto max-h-full max-w-full bg-[#0E1420] object-contain" />}
       {ui && (
         <input
           value={text}
