@@ -786,6 +786,11 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
         drag(zig(4, 358, 4, 700, 26), 6)
         sim(1.2)
         break
+      case 'og':
+        // the right half: a wiped wave over the stop sign, and a drip
+        drag(curve((u) => [190 + 160 * u, 300 + 40 * Math.sin(Math.PI * 2.5 * u)]), 1.2)
+        sim(1.5)
+        break
       case 'card':
         drag(heart(181, 300, 70), 1.4)
         drag(curve((u) => [60 + 250 * u, 470 + 30 * Math.sin(Math.PI * 4 * u)]), 1)
