@@ -468,15 +468,15 @@ export function bakeSharp(k: number, text: SignText): { c: HTMLCanvasElement; li
       const xx = xx0 + 30
       // the wet road under it: the lights' reflections, long and vertical
       const refl = (lx: number, col: string, a: number, wdt: number) => {
-        const gr = g.createLinearGradient(0, base, 0, Math.min(SCENE_H, base + 90))
+        const gr = g.createLinearGradient(0, base, 0, base + 34)
         gr.addColorStop(0, rgba(col, a))
         gr.addColorStop(1, rgba(col, 0))
         g.fillStyle = gr
-        g.fillRect(lx - wdt / 2, base, wdt, 90)
+        g.fillRect(lx - wdt / 2, base, wdt, 34)
       }
       if (!near) {
-        refl(xx + 4, RED, 0.22, 8)
-        refl(xx + len - 4, '#FFF1D0', 0.12, 10)
+        refl(xx + 4, RED, 0.14, 7)
+        refl(xx + len - 4, '#FFF1D0', 0.08, 9)
       }
       // body
       g.fillStyle = body
@@ -550,12 +550,13 @@ export function bakeSharp(k: number, text: SignText): { c: HTMLCanvasElement; li
   }
   const RC = rng(4242)
   const bodies = ['#141920', '#1C2028', '#2A1416', '#161E2C', '#3A3E46', '#202A22', '#5A5E66']
-  for (let x = 10; x < STRIP; ) {
+  // (each lane stops short of the wrap, so its last car does not land on its first)
+  for (let x = 10; x < STRIP - 134 - 34; ) {
     const len = 104 + RC() * 30
     car(x, 552, len, 40, bodies[Math.floor(RC() * bodies.length)], false, RC)
     x += len + 24 + RC() * 40
   }
-  for (let x = 40; x < STRIP; ) {
+  for (let x = 40; x < STRIP - 260 - 80; ) {
     const len = 210 + RC() * 50
     car(x, 728, len, 112, bodies[Math.floor(RC() * bodies.length)], true, RC)
     x += len + 40 + RC() * 60
