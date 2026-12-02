@@ -56,4 +56,7 @@ body.about-open #about {
 /* the line under the text box: fades in, stays, fades out over its own duration */
 @keyframes fog-fade { 0% { opacity: 0; transform: translateY(4px); } 8% { opacity: 1; transform: translateY(0); } 86% { opacity: 1; } 100% { opacity: 0; } }
 .fog-line { animation: fog-fade 3400ms ease-out forwards; }
-@media (prefers-reduced-motion: reduce) { .fog-line { animation-name: none; } }
+/* the driver's tag drops in from above */
+@keyframes fog-driver { 0% { opacity: 0; transform: translateY(-10px); } 100% { opacity: 1; transform: none; } }
+.fog-driver { animation: fog-driver 380ms ease-out both; }
+@media (prefers-reduced-motion: reduce) { .fog-line, .fog-driver { animation-name: none; } }

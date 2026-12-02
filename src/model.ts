@@ -11,6 +11,9 @@ export const TAU_F = 22
 export const TAU_G = 240
 /** how much thinner the fog grows back where a finger (G) or the message (M) has been */
 export const GHOST = 0.18
+/** the last passenger's message is fainter than a fresh finger mark (lead's gate, 2026-12-03: 0.58 of the spec's
+ *  strength, so a first-time viewer notices it a second late): it rests at 1 - 0.18 x 0.58 = 0.90 */
+export const MESSAGE = 0.58
 /** a wipe leaves the fog at this */
 export const WIPED = 0.06
 /** the fog at which a patch counts as clear (signs, the cat, "all clear") */
@@ -51,13 +54,14 @@ export class Glass {
     this.F = new Float32Array(n).fill(1)
     this.G = new Float32Array(n)
     this.M = new Float32Array(n)
+    this.T = new Float32Array(n)
   }
 
-  /** the message at load: M from a coverage mask (0..1 per cell); F starts at the ceiling there */
+  /** the message at load: M from a coverage mask (0..1 per cell), at MESSAGE strength; F starts at the ceiling there */
   setMessage(cover: ArrayLike<number>) {
     for (let i = 0; i < this.M.length; i++) {
-      this.M[i] = cover[i]
-      this.F[i] = Math.min(this.F[i], ceilOf(this.G[i], cover[i]))
+      this.M[i] = cover[i] * MESSAGE
+      this.F[i] = Math.min(this.F[i], ceilOf(this.G[i], this.M[i]))
     }
     this.ceilDirty = true
   }
@@ -68,14 +72,24 @@ export class Glass {
     const kf = Math.exp(-fogDt / TAU_F)
     const kg = Math.exp(-fogDt / TAU_G)
     const { F, G, M } = this
+    let any = false
     for (let i = 0; i < F.length; i++) {
       const g = G[i]
-      if (g > 0) G[i] = g * kg < 0.002 ? 0 : g * kg
+      if (g > 0) {
+        G[i] = g * kg < 0.002 ? 0 : g * kg
+        any = true
+      }
       const c = 1 - GHOST * (G[i] > M[i] ? G[i] : M[i])
       F[i] = c - (c - F[i]) * kf
     }
-    if (kg < 1) this.ceilDirty = true
+    // the ceiling changes only while the glass remembers a finger
+    if (any) this.ceilDirty = true
   }
+
+  /** when each cell was last wiped by a finger (the caller's clock; 0: never) */
+  readonly T: Float32Array
+  /** the clock wipe() stamps into T */
+  now = 0
 
   /** a round brush at (x, y), radius r (glass CSS px). Returns the fog removed, summed over the cells (times cell²,
    *  the area of fog cleared in px²). */
@@ -92,6 +106,7 @@ export class Glass {
         const cx = (i + 0.5) * cell - x
         if (cx * cx + cy * cy > r * r) continue
         const k = j * gw + i
+        this.T[k] = this.now
         if (F[k] > WIPED) {
           removed += F[k] - WIPED
           F[k] = WIPED

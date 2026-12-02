@@ -3,7 +3,7 @@
 // stills (the heart over the message at 60 s and at 8 minutes), and the bus's round.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CYCLE, Glass, STOP_GAP, busAt, ceilOf, haltTime, regrowTime, segAlpha } from '../src/model.ts'
+import { CYCLE, Glass, MESSAGE, STOP_GAP, busAt, ceilOf, haltTime, regrowTime, segAlpha } from '../src/model.ts'
 
 // [F reached, seconds on never-touched glass (ceil 1.0), seconds over a finger mark (ceil 0.82) or null]
 const TABLE: [number, number, number | null][] = [
@@ -85,11 +85,12 @@ test('ghost: the heart over the message, at 60 s and at 8 minutes', () => {
   const c = (i: number) => ceilOf(g.G[i], g.M[i])
   assert.ok(g.F[0] < 0.88 && g.F[0] > 0.8, `heart at 60 s: ${g.F[0]}`)
   assert.ok(Math.abs(g.F[0] - g.F[1]) < 0.04)
-  // 8 minutes: the heart has gone (its ceiling within 0.03 of untouched glass), the message is back at 0.82
+  // 8 minutes: the heart has gone (its ceiling within 0.03 of untouched glass), the message is back at 1 - 0.18 x 0.58
   g.step(420)
+  const rest = 1 - 0.18 * MESSAGE
   assert.ok(c(0) > 0.97, `heart ceiling at 8 min: ${c(0)}`)
-  assert.ok(Math.abs(g.F[1] - 0.82) < 1e-3 && Math.abs(g.F[2] - 0.82) < 1e-3)
-  assert.ok(g.F[0] - g.F[1] > 0.14)
+  assert.ok(Math.abs(g.F[1] - rest) < 1e-3 && Math.abs(g.F[2] - rest) < 1e-3)
+  assert.ok(g.F[0] - g.F[1] > 0.07)
 })
 
 test('the bus: five stops in about 100 s, stop 4 passed without stopping', () => {

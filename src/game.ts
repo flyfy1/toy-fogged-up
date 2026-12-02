@@ -6,8 +6,9 @@
 // grid's ceiling (91 x 174, scaled up smooth) and by the stroke layer (device resolution) at 0.95, laid over it; then
 // the water layer (rims, droplets, trail beads) and the beads. Then the frame (gasket, wall), a separate canvas on top.
 // A `?shot=` still is the real model driven by scripted strokes and run forward, not a painted picture.
-import { CLEAR, Glass, RUN, STRIP, STOP_GAP, Water, type Bead, waterFor, busAt, ceilOf, haltTime, rng } from './model'
+import { CLEAR, DRY_S, Glass, RUN, STRIP, STOP_GAP, Water, type Bead, waterFor, busAt, ceilOf, haltTime, rng } from './model'
 import { CAT_WIN, SCENE_H, SIGN, type SignText, bakeFogged, bakeFrame, bakeGlass, bakeSharp, signX } from './scene'
+import { sound } from './sound'
 import { type Seg, cap, dressTrail, dressWipe, drawBead, drawBody, drawWater, redraw, streaksFor } from './strokes'
 
 const Q = new URLSearchParams(location.search)
@@ -35,6 +36,16 @@ export interface GameHooks {
   onCat?(): void
   /** the bus stands at a stop (doors open) or pulls away (0) */
   onHalt?(stop: number): void
+  /** a tap on the cat while its window is clear (count this visit) */
+  onCatTap?(n: number): void
+  /** more than 70% of the glass is clear */
+  onAllClear?(): void
+  /** the first drawing has fogged over (its mean F passed 0.6) */
+  onFogBack?(): void
+  /** 25 s after the first wipe, the last passenger's words are still not wiped over completely */
+  onGhost?(): void
+  /** a drip ran through something drawn less than 10 s ago */
+  onDripThrough?(): void
 }
 
 export interface GameOpts {
@@ -51,6 +62,8 @@ export interface GameApi {
   clearShare(): number
   /** the cat's window on screen (CSS px), or null when the bus is not at stop 3 */
   catAt(): readonly [number, number] | null
+  /** the middle of the glass (CSS px): where the event link after the driver's line shows */
+  middle(): readonly [number, number]
   dispose(): void
 }
 
@@ -94,15 +107,17 @@ function messageCover(text: string, L: Layout, gw: number, gh: number, cjk: bool
   const k = 2 / L.cell
   g.scale(k, k)
   // the box: spec x 60..330, y 440..610 on a 390 x 844 phone (the glass starts at x 14); desktop: lower middle
+  // desktop: the window is bigger and its cells coarser, so the message is drawn bigger to read the same
+  const z = L.desk ? 1.6 : 1
   const box = L.desk
-    ? { x: L.gw / 2 - 190, y: L.gh * 0.56, w: 380, h: L.gh * 0.3 }
+    ? { x: L.gw / 2 - 300, y: L.gh * 0.63, w: 600, h: L.gh * 0.34 }
     : { x: (46 * L.gw) / 362, y: (440 * L.gh) / 696, w: (270 * L.gw) / 362, h: (170 * L.gh) / 696 }
   const lines = text.split('\n').filter(Boolean).slice(0, 2)
   const R = rng(SEED * 31 + 7)
   const font = (px: number) => `500 ${px}px ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", "PingFang SC", "Hiragino Maru Gothic ProN", "Noto Sans SC", system-ui, sans-serif`
-  const smile = 34
+  const smile = 34 * z
   const lineH = (box.h - smile - 14) / lines.length
-  let px = Math.min(cjk ? 66 : 58, lineH * 0.92)
+  let px = Math.min((cjk ? 66 : 58) * z, lineH * 0.92)
   g.font = font(px)
   const spacing = cjk ? 0.14 : 0.06
   const widthOf = (s: string) => [...s].reduce((a, ch) => a + g.measureText(ch).width + px * spacing, -px * spacing)
@@ -115,7 +130,7 @@ function messageCover(text: string, L: Layout, gw: number, gh: number, cjk: bool
   g.fillStyle = '#fff'
   g.strokeStyle = '#fff'
   // a finger's line: the glyph thickened by a round stroke
-  g.lineWidth = Math.max(2, px * 0.05)
+  g.lineWidth = Math.max(2, px * (L.desk ? 0.09 : 0.05))
   g.textBaseline = 'middle'
   const total = lines.length * px * 1.12 + smile + 10
   let y = box.y + (box.h - total) / 2 + px * 0.56
@@ -136,14 +151,14 @@ function messageCover(text: string, L: Layout, gw: number, gh: number, cjk: bool
   // a small smiley under it
   const cx = box.x + box.w / 2 + (R() - 0.5) * 16
   const cy = y - px * 0.56 + 10 + smile / 2
-  g.lineWidth = 7
+  g.lineWidth = 7 * z
   g.beginPath()
   g.arc(cx, cy, smile / 2, 0, Math.PI * 2)
   g.stroke()
   g.beginPath()
   g.arc(cx, cy + 1, smile * 0.27, 0.35, Math.PI - 0.35)
   g.stroke()
-  g.lineWidth = 6
+  g.lineWidth = 6 * z
   for (const ex of [-0.17, 0.17]) {
     g.beginPath()
     g.moveTo(cx + ex * smile, cy - smile * 0.13)
@@ -206,7 +221,9 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
     for (let i = 0; i < GW * GH; i++) d[(i << 2) + 3] = Math.round(255 * ceilOf(glass.G[i], glass.M[i]))
     cg.putImageData(ceilImg, 0, 0)
     glass.ceilDirty = false
+    ceilAt = fogT
   }
+  let ceilAt = 0
 
   // ---- stroke and water layers: the base (closed segments), and what is shown (the base plus the open ones)
   const fogL = mk()
@@ -240,6 +257,19 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
   const readSigns = new Set<number>()
   let catSeen = false
   let lastHalt = -1
+  // the once-a-visit rules
+  let firstWipeT = -1
+  const firstCells = new Set<number>()
+  let fogBack = false
+  let ghostDone = false
+  let allClear = false
+  let dripThrough = false
+  let catTaps = 0
+  /** the cat's tail flicking: seconds left */
+  let flick = 0
+  let lastLayersHadSegs = true
+  let lastMoveT = 0
+  let hush = 0
 
   // ---- strokes
   interface Cur {
@@ -295,7 +325,9 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
       const px = c.lx + ((x - c.lx) * i) / n
       const py = c.ly + ((y - c.ly) * i) / n
       const step = d / n
+      glass.now = fogT
       c.m += waterFor(glass.wipe(px, py, L.brush), L.brush)
+      if (c.id === 1) firstCells.add(Math.floor(py / L.cell) * GW + Math.floor(px / L.cell))
       c.len += step
       c.recent.push(px, py, c.len)
       while (c.recent.length > 3 && c.len - c.recent[2] > 40) c.recent.splice(0, 3)
@@ -327,7 +359,9 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
     c.wiping = true
     c.seg = newSeg('wipe', c.dx, c.dy, c.id, L.brush)
     firstSegOf.set(c.id, c.seg)
+    glass.now = fogT
     glass.wipe(c.dx, c.dy, L.brush)
+    if (firstWipeT < 0) firstWipeT = fogT
     hooks.onWipe?.()
   }
   const move = (x: number, y: number, t: number) => {
@@ -337,16 +371,35 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
       if (Math.hypot(x - c.dx, y - c.dy) < 8 && t - c.downT < 200) return
       startWipe(c)
     }
+    // the finger's voice follows its speed, and stops the instant it does
+    const dt = Math.max(4, t - lastMoveT)
+    const speed = lastMoveT ? (Math.hypot(x - c.lx, y - c.ly) / dt) * 1000 : 0
+    lastMoveT = t
+    if (!SHOT) {
+      sound.wipe(speed)
+      window.clearTimeout(hush)
+      hush = window.setTimeout(() => sound.stop(), 70)
+    }
     wipeTo(c, x, y)
   }
   const end = (x: number, y: number, t: number) => {
     const c = cur
     cur = null
+    lastMoveT = 0
+    sound.stop()
     if (!c) return
     if (!c.wiping) {
       if (t - c.downT <= 200) {
-        water.tap(x, y)
-        hooks.onTap?.(x, y)
+        // a tap on the cat (its window clear) flicks its tail; anywhere else it is a knuckle on the glass
+        const cb = catBox()
+        if (cb && x >= cb[0] - 12 && x <= cb[2] + 12 && y >= cb[1] - 12 && y <= cb[3] + 24 && glass.clearShare(cb[0], cb[1], cb[2], cb[3]) > 0.5) {
+          flick = 0.7
+          hooks.onCatTap?.(++catTaps)
+        } else {
+          water.tap(x, y)
+          sound.knock()
+          hooks.onTap?.(x, y)
+        }
         dirty = true
         return
       }
@@ -371,6 +424,16 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
       }
       const n = sg.pts.length
       if (Math.hypot(x1 - sg.pts[n - 2], y1 - sg.pts[n - 1]) >= 3) sg.pts.push(x1, y1)
+      // through something a finger drew less than 10 s ago
+      if (!dripThrough) {
+        const i = Math.floor(x1 / L.cell)
+        const j = Math.floor(y1 / L.cell)
+        const tw = i >= 0 && j >= 0 && i < GW && j < GH ? glass.T[j * GW + i] : 0
+        if (tw > 0 && fogT - tw < 10 && fogT - tw > 0.8) {
+          dripThrough = true
+          hooks.onDripThrough?.()
+        }
+      }
       if (fogT - sg.t >= 0.5) {
         close(sg)
         const nsg = newSeg('trail', x1, y1, -b.id, 1.5)
@@ -379,6 +442,7 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
     },
     sill() {
       sills++
+      sound.sill()
       hooks.onSill?.(sills)
     },
   }
@@ -405,6 +469,27 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
         hooks.onCat?.()
       }
     }
+    if (firstWipeT < 0) return
+    if (!allClear && glass.clearShare(0, 0, gw, gh) > 0.7) {
+      allClear = true
+      hooks.onAllClear?.()
+    }
+    if (!fogBack && !cur && firstCells.size > 6 && glass.meanF([...firstCells]) > 0.6) {
+      fogBack = true
+      hooks.onFogBack?.()
+    }
+    // 25 s after the first wipe: has any of the message not been wiped over?
+    if (!ghostDone && fogT - firstWipeT >= 25) {
+      ghostDone = true
+      let n = 0
+      let left = 0
+      for (let i = 0; i < glass.M.length; i++)
+        if (glass.M[i] > 0.25) {
+          n++
+          if (glass.G[i] < 0.5) left++
+        }
+      if (n && left / n > 0.15) hooks.onGhost?.()
+    }
   }
   const catBox = () => {
     for (const off of [0, STRIP, -STRIP]) {
@@ -424,8 +509,17 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
     }
     const halt = HALT ? (HALT === 4 ? 0 : HALT) : bus.halt
     if (halt !== lastHalt) {
+      // the doors: open as it stops, close as it pulls away
+      if (lastHalt >= 0 && !SHOT) {
+        sound.doors()
+        if (!first) sound.bus(!halt)
+      }
       lastHalt = halt
       hooks.onHalt?.(halt)
+    }
+    if (flick > 0) {
+      flick = Math.max(0, flick - dt)
+      dirty = true
     }
     // the doors are open: cold air, the fog's clock runs double
     const fogDt = dt * (halt && !HALT_Q && !SHOT ? 2 : 1)
@@ -436,7 +530,10 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
       gridAcc = 0
     }
     if (water.beads.length) {
+      const n0 = water.beads.length
       water.step(dt, wev, REDUCED)
+      // only moving or shaking beads need a frame; a resting one is redrawn with the layers, twice a second
+      if (water.beads.length !== n0) dirty = true
       for (const b of water.beads) if (b.running || b.shake) dirty = true
       // a bead that stopped closes its trail
       for (const [id, sg] of trailOf) {
@@ -446,7 +543,6 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
           trailOf.delete(id)
         }
       }
-      dirty = true
     } else if (trailOf.size) {
       for (const sg of trailOf.values()) close(sg)
       trailOf.clear()
@@ -459,8 +555,16 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
     if (fogT - lastRedraw >= 0.5) {
       lastRedraw = fogT
       segs = segs.filter((sg) => open.has(sg) || fogT - sg.t <= 110)
-      redraw(sbg, wbg, segs.filter((sg) => !open.has(sg)), fogT, gw, gh)
-      dirty = true
+      // with no strokes on the glass the layers are already empty: nothing to redraw (one last clear when the
+      // last segment goes)
+      if (segs.length || lastLayersHadSegs) {
+        redraw(sbg, wbg, segs.filter((sg) => !open.has(sg)), fogT, gw, gh)
+        lastLayersHadSegs = segs.length > 0
+        dirty = true
+      }
+      // the slow things: the ceiling (the glass forgetting a finger), a resting bead drying
+      // (the ceiling only every 2 s: it moves by a fraction of a percent)
+      if ((glass.ceilDirty && fogT - ceilAt >= 2) || water.beads.some((b) => !b.running && b.dry > DRY_S - 6)) dirty = true
     }
   }
 
@@ -479,7 +583,7 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
     }
   }
   const render = () => {
-    if (glass.ceilDirty) putCeil()
+    if (glass.ceilDirty && (cur?.wiping || trailOf.size || SHOT || fogT - ceilAt >= 0.5)) putCeil()
     // the shown layers: the base plus the open segments
     let sl: HTMLCanvasElement = sBase
     let wl: HTMLCanvasElement = wBase
@@ -528,9 +632,26 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
       drawBead(mg, b.x + sh, b.y, b.m, b.running, fade)
     }
     for (const sb of water.sill) drawBead(mg, sb.x, gh - sb.r * 0.9 - 0.5, sb.r / 2.2, false)
+    // the cat's tail flicks: the tip swings out and back below the sill
+    const cb = flick > 0 ? catBox() : null
+    if (cb) {
+      const k = flick / 0.7
+      const sw = Math.sin((1 - k) * Math.PI * 3) * k * 9 * S
+      const tx = cb[0] + 13 * S
+      const ty = cb[3] + 10 * S
+      mg.strokeStyle = '#07090D'
+      mg.lineCap = 'round'
+      mg.lineWidth = 3.2 * S
+      mg.beginPath()
+      mg.moveTo(tx, ty)
+      mg.quadraticCurveTo(tx + sw * 0.4, ty + 6 * S, tx + sw, ty + 9 * S)
+      mg.stroke()
+    }
     mg.restore()
     dirty = false
+    renders++
   }
+  let renders = 0
 
   // ---- input
   const toGlass = (e: PointerEvent) => [e.clientX - L.gx, e.clientY - L.gy] as const
@@ -540,8 +661,10 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
     main.setPointerCapture?.(e.pointerId)
     const [x, y] = toGlass(e)
     begin(x, y, performance.now(), e.pointerId)
+    sound.unlock()
     if (first) {
       first = false
+      sound.bus(bus.v > 0)
       hooks.onFirst?.()
     }
   }
@@ -695,6 +818,7 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
       return c
     },
     clearShare: () => glass.clearShare(0, 0, gw, gh),
+    middle: () => [L.gx + gw / 2, L.gy + gh * 0.45] as const,
     catAt() {
       const b = catBox()
       return b ? ([L.gx + (b[0] + b[2]) / 2, L.gy + (b[1] + b[3]) / 2] as const) : null
@@ -720,6 +844,7 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
     sill: () => water.sill.length,
     running: () => water.running(),
     segs: () => segs.length,
+    renders: () => renders,
     addBead: (x: number, y: number, m: number) => water.add(x, y, m),
     clear: CLEAR,
     gap: STOP_GAP,
