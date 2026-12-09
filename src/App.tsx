@@ -62,12 +62,23 @@ const signsKept = (): Set<number> => {
 type Line = { text: string; id: number; ms: number }
 let booted = false
 
+/** CSS px from the bottom for the hint's lower edge. On a phone its default place (80 px from the bottom) is on top
+ *  of the red "keep head and hands inside" plate; it sits just above the plate (a second line grows upward, away from
+ *  it). A wide screen keeps the default (the plate is far to the left there). */
+const hintTopFor = (): number | undefined => (window.innerWidth < 600 ? Math.round(window.innerHeight * 0.162 - 21) : undefined)
+
 export default function App() {
   const host = useRef<HTMLDivElement>(null)
   const game = useRef<GameApi | null>(null)
   const [initial] = useState(() => wordsFromUrl(MAX).slice(0, 2))
   const [text, setText] = useState(() => initial.join(' '))
   const [touched, setTouched] = useState(false)
+  const [hintTop, setHintTop] = useState(hintTopFor)
+  useEffect(() => {
+    const on = () => setHintTop(hintTopFor())
+    window.addEventListener('resize', on)
+    return () => window.removeEventListener('resize', on)
+  }, [])
   const [line, setLine] = useState<Line | null>(null)
   const [driver, setDriver] = useState<Line | null>(null)
   const [rival, setRival] = useState(false)
@@ -314,7 +325,7 @@ export default function App() {
         </div>
       )}
       {ui && rival && <Tag text={t('fog_rival')} className="top-[60px]" paper="bg-[#E9EEF2] text-[#1A2230]" />}
-      {(!SHOT || Q.has('hint')) && <Hint text={t('hint_fog')} hidden={touched} toy="fog" />}
+      {(!SHOT || Q.has('hint')) && <Hint text={t('hint_fog')} hidden={touched} toy="fog" bottom={hintTop} />}
       {OG && (
         <div className="pointer-events-none fixed left-[7%] top-1/2 flex w-[38%] -translate-y-1/2 flex-col justify-center gap-3 rounded-3xl bg-[#0E1420]/80 px-[3%] py-9 text-[#E9EEF2] shadow-[0_10px_30px_rgba(0,0,0,.4)] backdrop-blur-sm">
           <div className="text-[68px] font-extrabold leading-none tracking-tight">{t('name_fog')}</div>
